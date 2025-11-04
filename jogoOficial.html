@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo de Nave</title>
+    <script src="animacao-definitivo.js"></script>
+    <script src="teclado-definitivo.js"></script>
+    <script src="colisao.js"></script>
+    <script src="fundo-definitivo.js"></script>
+    <script src="nave-definitivo.js"></script>
+    <script src="ovni-definitivo.js"></script>
+    <script src="tiro-definitivo.js"></script>
+    <script src="spritesheet-definitivo.js"></script>
+    <script src="explosao-definitivo.js"></script>
+    <script src="painel-definitivo.js"></script>
+    <script src="boss.js"></script>
+    <script src="bossTiro.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="jogo-container">
+        <canvas id="canvas_animacao" width="600" height="700"></canvas>
+        <a id="link_jogar" href="javascript: iniciarjogo()">
+            <img src="img/iniciarJogo.png" alt="jogar">
+        </a>
+        <a id="link_reiniciar" href="javascript: iniciarjogo()">
+            <img src="img/reiniciarJogo.png" alt="Reiniciar">
+        </a>
+    </div>
+    <script>
+        var canvas = document.getElementById('canvas_animacao');
+        var context = canvas.getContext('2d');
+
+        var imagens, animacao, teclado, colisor, nave, criadorInimigos;
+        var totalImagens = 0, carregadas = 0;
+        var musicaAcao;
+        var mostrarMensagemVidaExtra = false;
+        var tempoMensagemVidaExtra = 0;
+        var bossAtivo = false;
+        var bossDerrotado = false;
+
+        carregarImagens();
+        carregarMusicas();
+
+        function carregarImagens() {
+            imagens = {
+                espaco: 'fundo-preto-cinza.png',
+                estrelas: 'fundo-lua.png',
+                nuvens: 'NuvensGame.png',
+                nave: 'teste.png',
+                ovni: 'primalAspid.webp',
+                explosao: 'explosaojogo.png',
+                tiro: 'tiro.webp',
+                vidas: 'vidasExtra.png',
+                vidaextra: 'hornetVidaExtra.png',
+                loading: 'fundoIniciar.png',
+                boss: 'radiance.webp'
+            };
+
+            for (var i in imagens) {
+                var img = new Image();
+                img.src = 'img/' + imagens[i];
+                img.onload = carregando;
+                totalImagens++;
+
+                imagens[i] = img;
+            }
+        }
+
+        function carregarMusicas() {
+            musicaAcao = new Audio();
+            musicaAcao.src = 'snd/silksongtheme.mp3';
+            musicaAcao.load();
+            musicaAcao.volume = 0.9;
+            musicaAcao.loop = true;
+            
+            somVidaExtra = new Audio();
+            somVidaExtra.src = 'snd/hornetGuarana.mp3';
+            somVidaExtra.load();
+            somVidaExtra.volume = 0.7;
+
+            musicaBoss = new Audio();
+            musicaBoss.src = 'snd/radianceTheme.mp3'; // coloque seu arquivo de boss aqui
+            musicaBoss.load();
+            musicaBoss.volume = 0.6;
+            musicaBoss.loop = true;     
+        }
+
+        function carregando() {
+            carregadas++;
+            context.save();
+
+            if (imagens.loading.complete && imagens.loading.naturalWidth > 0) {
+                context.drawImage(imagens.loading, 0, 0, canvas.width, canvas.height);
+            } else {
+               
+                context.fillStyle = "black";
+                context.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            
+            context.fillStyle = 'white';
+            context.strokeStyle = 'black';
+            context.font = '50px sans-serif';
+            context.fillText("Carregando...", 125, 200);
+            context.strokeText("Carregando...", 125, 200);
+
+            var tamanhoTotal = 400;
+            var tamanho = carregadas / totalImagens * tamanhoTotal;
+            context.fillStyle = 'white';
+            context.fillRect(120, 250, tamanho, 40);
+            context.restore();
+
+
+            if (carregadas == totalImagens) {
+                iniciarObjetos();
+                mostrarLinkJogar();
+            }
+        }
+
+        function iniciarObjetos() {
+            animacao = new Animacao(context);
+            teclado = new Teclado(document);
+            colisor = new Colisor();
+            espaco = new Fundo (context, imagens.espaco, animacao);
+            estrelas = new Fundo(context, imagens.estrelas, animacao);
+            nuvens = new Fundo(context, imagens.nuvens, animacao);
+            nave = new Nave(context, teclado, imagens.nave, animacao, colisor, imagens.explosao);
+            painel = new Painel(context, nave, imagens.vidas);
+
+            animacao.novoSprite(espaco);
+            animacao.novoSprite(estrelas);
+            animacao.novoSprite(nuvens);
+            animacao.novoSprite(nave);
+            animacao.novoSprite(painel);
+
+            colisor.novoSprite(nave);
+            animacao.novoProcessamento(colisor);
+
+            configuracoesIniciais();
+        }
+
+        function configuracoesIniciais() {
+            espaco.velocidade = 50;
+            estrelas.velocidade = 150;
+            nuvens.velocidade = 500;
+
+            nave.posicionar();
+            nave.velocidade = 300;
+
+            ativarTiro(true);
+
+            criacaoInimigos();
+
+            nave.acabaramVidas = function() {
+                animacao.desligar();
+                gameOver();
+            }
+            const originalAoColidir = colisor.aoColidir;
+            colisor.aoColidir = function(o1, o2) {
+                if (originalAoColidir) originalAoColidir.call(colisor, o1, o2);
+                if ((o1 instanceof Tiro && o2 instanceof Ovni) || (o1 instanceof Ovni && o2 instanceof Tiro)) {
+                    painel.pontuacao += 10;
+
+                    const pontosPorVidaExtra = 100;
+                    if (nave.pontosUltimaVidaExtra === undefined) {
+                        nave.pontosUltimaVidaExtra = 0;
+                    }
+
+                    const MAX_VIDAS = 3;
+
+                    if (painel.pontuacao - nave.pontosUltimaVidaExtra >= pontosPorVidaExtra) {
+                        nave.pontosUltimaVidaExtra = painel.pontuacao;
+
+                        if (nave.vidasExtras < MAX_VIDAS) {
+                            nave.vidasExtras++;
+
+                            mostrarMensagemVidaExtra = true;
+                            tempoMensagemVidaExtra = new Date().getTime();
+
+                            somVidaExtra.currentTime = 0;
+                            somVidaExtra.play();
+
+                        console.log("✨ Vida extra! Total de vidas:", nave.vidasExtras);
+                        }
+                    }
+                }
+                if ((o1 instanceof Tiro && o2 instanceof Boss) || (o1 instanceof Boss && o2 instanceof Tiro)) {
+                    o1.colidiuCom(o2);
+                    o2.colidiuCom(o1);
+                }
+
+                if (!bossAtivo && !bossDerrotado && painel.pontuacao >= 400) { // pontuação boss spawnar
+                    bossAtivo = true;
+                    criarBoss();
+                }
+            }; 
+        }
+
+        function criacaoInimigos() {
+            criadorInimigos = {
+                ultimoOvni: new Date().getTime(),
+
+                processar: function() {
+                    var agora = new Date().getTime();
+                    var decorrido = agora - this.ultimoOvni;
+
+                    if (decorrido > 1000) {
+                        novoOvni();
+                        this.ultimoOvni = agora;
+                    }
+                }
+            };
+
+            animacao.novoProcessamento(criadorInimigos);
+        }
+
+        function novoOvni() {
+            var imgOvni = imagens.ovni;
+            var ovni = new Ovni(context, imgOvni, animacao, colisor, imagens.explosao);
+
+            ovni.velocidade = Math.floor( 5 + Math.random() * (20 - 5 + 1) );
+
+            ovni.x = Math.floor(Math.random() * (canvas.width - imgOvni.width + 1) );
+            
+            ovni.y = -imgOvni.height;
+
+            animacao.novoSprite(ovni);
+            colisor.novoSprite(ovni);
+        }
+
+        function pausarJogo() {
+                if (animacao.ligado) {
+                    animacao.desligar();
+                    ativarTiro(false);
+
+                    context.save();
+                    context.fillStyle = 'white';
+                    context.strokeStyle = 'black';
+                    context.font = '50px sans-serif';
+                    context.fillText("Jogo Pausado", 160, 200);
+                    context.strokeText("Jogo Pausado", 160, 200);
+                    context.restore();
+                }
+                else {
+                    criadorInimigos.ultimoOvni = new Date().getTime();
+                    animacao.ligar();
+                    ativarTiro(true);
+                }
+            }
+        
+        function ativarTiro(ativar) {
+            if (ativar) {
+                teclado.disparou(ESPACO, function() {
+                    nave.atirar();
+                });
+            }
+                else
+                    teclado.disparou(ESPACO, null);
+            }
+
+        function mostrarLinkJogar() {
+            document.getElementById('link_jogar').style.display = 'block';
+        }
+
+        function iniciarjogo() {
+            // Resetar flags e pontuação
+            bossAtivo = false;
+            if (painel) painel.pontuacao = 0;
+            nave.pontosUltimaVidaExtra = 0;
+
+            // Remover inimigos ativos
+            removerInimigos();
+
+            // Remover boss ativo, se houver
+            animacao.sprites = animacao.sprites.filter(s => !(s instanceof Boss));
+            colisor.sprites = colisor.sprites.filter(s => !(s instanceof Boss));
+
+            // Resetar músicas
+            musicaBoss.pause();
+            musicaBoss.currentTime = 0;
+            musicaAcao.currentTime = 0;
+            musicaAcao.play();
+
+            // Reativar tiro e reiniciar controles
+            ativarTiro(true);
+            teclado.disparou(ENTER, pausarJogo);
+
+            // Posicionar nave
+            nave.posicionar();
+            animacao.novoSprite(nave);
+            colisor.novoSprite(nave);
+
+            
+            animacao.processamentos = animacao.processamentos.filter(p => p !== criadorInimigos);
+            criacaoInimigos();
+
+            // Esconder links de menu
+            document.getElementById('link_jogar').style.display = 'none';
+            document.getElementById('link_reiniciar').style.display = 'none';
+
+            // Iniciar animação
+            animacao.ligar();
+        }
+
+        function gameOver() {
+            ativarTiro(false);
+
+            teclado.disparou(ENTER, null);
+
+            musicaAcao.pause();
+            musicaAcao.currentTime = 0;
+            context.drawImage(imagens.loading, 0, 0, canvas.width, canvas.height);
+
+            context.save();
+            context.fillStyle = 'white';
+            context.strokeStyle = 'black';
+            context.font = '40px sans-serif';
+            context.fillText('VOCÊ PERDEU', 130, 200);
+            context.strokeText('VOCÊ PERDEU', 130, 200);
+            context.fillText('TENTE NOVAMENTE!!', 85, 260);
+            context.strokeText('TENTE NOVAMENTE!!', 85, 260);
+            context.restore();
+
+            document.getElementById('link_jogar').style.display = 'none';
+            document.getElementById('link_reiniciar').style.display = 'block';
+
+            mostrarLinkReiniciar();
+            
+            nave.vidasExtras = 3;
+            nave.posicionar();
+            animacao.novoSprite(nave);
+            colisor.novoSprite(nave);
+            removerInimigos();
+            
+        }
+
+        function mostrarLinkReiniciar() {
+            document.getElementById('link_reiniciar').style.display = 'block';
+        }
+
+        function removerInimigos() {
+            for (var i in animacao.sprites) {
+                if (animacao.sprites[i] instanceof Ovni)
+                  animacao.excluirSprite(animacao.sprites[i]);
+            }
+        }
+
+        function criarBoss() {
+            // Para criação de inimigos
+            animacao.processamentos = animacao.processamentos.filter(p => p !== criadorInimigos);
+
+            // Remove ovnis ativos
+            animacao.sprites = animacao.sprites.filter(s => !(s instanceof Ovni));
+            colisor.sprites = colisor.sprites.filter(s => !(s instanceof Ovni));
+
+            // Cria o boss
+            var boss = new Boss(context, imagens.boss, animacao, colisor, imagens.explosao);
+            animacao.novoSprite(boss);
+            colisor.novoSprite(boss);
+
+            // Muda música
+            musicaAcao.pause();
+            musicaBoss.currentTime = 0;
+            musicaBoss.play();
+        }
+
+    </script>
+</body>
+</html>
